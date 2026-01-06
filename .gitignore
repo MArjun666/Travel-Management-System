@@ -1,0 +1,21 @@
+# --- Maven ---
+/target/
+
+# --- IDE Files ---
+# Eclipse
+.project
+.classpath
+.settings/
+
+# IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# --- Log Files ---
+*.log
+
+# --- Other ---
+# Compiled output
+*.class

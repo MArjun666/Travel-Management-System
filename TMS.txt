@@ -1,0 +1,2773 @@
+>>:\Webapp1\Webapp1\src\main\java\com\controller
+
+BookingServlet.java
+-----------------------------
+
+package com.controller;
+
+import java.io.IOException;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+import com.dao.BookingDao;
+import com.model.Booking;
+import com.model.Travel;
+
+@WebServlet("/BookingServlet")
+public class BookingServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        HttpSession session = request.getSession();
+
+        String name = request.getParameter("name");
+        String email = request.getParameter("email");
+        String phone = request.getParameter("phone");
+        String destination = request.getParameter("destination");
+        String dateStr = request.getParameter("date");
+        String message = request.getParameter("message");
+
+        // Basic Validation
+        if (name == null || name.trim().isEmpty() ||
+                email == null || email.trim().isEmpty() ||
+                phone == null || phone.trim().isEmpty() ||
+                destination == null || destination.isEmpty() ||
+                dateStr == null || dateStr.isEmpty()) {
+            session.setAttribute("errorMsg", "All required booking fields must be filled.");
+            response.sendRedirect(request.getContextPath() + "/booking.jsp");
+            return;
+        }
+
+        Booking booking = new Booking();
+        booking.setFullname(name);
+        booking.setEmail(email);
+        booking.setPhone(phone);
+        booking.setDestination(destination);
+        booking.setMessage(message);
+
+        try {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+            Date travelDate = sdf.parse(dateStr);
+            booking.setTravelDate(travelDate);
+        } catch (ParseException e) {
+            e.printStackTrace();
+            session.setAttribute("errorMsg", "Invalid date format for travel date. Please use YYYY-MM-DD.");
+            response.sendRedirect(request.getContextPath() + "/booking.jsp");
+            return;
+        }
+
+        Travel loggedInUser = (Travel) session.getAttribute("loggedInUser");
+        if (loggedInUser != null) {
+            booking.setUserTid(loggedInUser.getTid());
+            if (booking.getFullname() == null || booking.getFullname().trim().isEmpty()) {
+                booking.setFullname(loggedInUser.getTfullname());
+            }
+            if (booking.getEmail() == null || booking.getEmail().trim().isEmpty()) {
+                booking.setEmail(loggedInUser.getTemail());
+            }
+        }
+
+        BookingDao bookingDao = new BookingDao();
+        if (bookingDao.insertBooking(booking) > 0) {
+            session.setAttribute("successMsg", "Booking submitted successfully! We will contact you soon.");
+            response.sendRedirect(request.getContextPath() + "/index.jsp");
+        } else {
+            session.setAttribute("errorMsg", "Booking submission failed. Please try again or contact support.");
+            response.sendRedirect(request.getContextPath() + "/booking.jsp");
+        }
+    }
+}
+
+
+LoginServlet.java
+-------------------------
+
+package com.controller;
+
+import java.io.IOException;
+
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+import org.mindrot.jbcrypt.BCrypt; // Added for BCrypt security
+
+import com.dao.TravelDao;
+import com.model.Travel;
+
+@WebServlet("/LoginServlet")
+public class LoginServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        String username = request.getParameter("username");
+        String password = request.getParameter("password");
+
+        HttpSession session = request.getSession();
+        TravelDao dao = new TravelDao();
+        Travel user = dao.getTravelUserByUsername(username);
+
+        String errorMsg = "Invalid username or password.";
+
+        if (user != null) {
+            // CRITICAL FIX: Compare the provided password against the stored HASH using
+            // BCrypt.checkpw
+            if (BCrypt.checkpw(password, user.getTpassword())) {
+                // Login successful
+                session.setAttribute("loggedInUser", user);
+                session.setAttribute("successMsg", "Login successful! Welcome, " + user.getTusername() + "!");
+                response.sendRedirect(request.getContextPath() + "/index.jsp");
+                return;
+            } else {
+                // Password incorrect
+                session.setAttribute("errorMsg", errorMsg);
+                response.sendRedirect(request.getContextPath() + "/login.jsp");
+                return;
+            }
+        } else {
+            // Username not found
+            session.setAttribute("errorMsg", errorMsg);
+            response.sendRedirect(request.getContextPath() + "/login.jsp");
+            return;
+        }
+    }
+}
+
+
+LogoutServlet.java
+---------------------------
+
+package com.controller;
+
+import java.io.IOException;
+
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+@WebServlet("/LogoutServlet")
+public class LogoutServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            session.removeAttribute("loggedInUser");
+            session.invalidate();
+        }
+        // Set a new session for the message after invalidating the old one
+        request.getSession().setAttribute("successMsg", "You have been logged out successfully.");
+        response.sendRedirect(request.getContextPath() + "/login.jsp");
+    }
+}
+
+
+ProfileUploadServlet.java
+-------------------------------------
+
+package com.controller;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+import org.apache.commons.fileupload.FileItem;
+import org.apache.commons.fileupload.disk.DiskFileItemFactory;
+import org.apache.commons.fileupload.servlet.ServletFileUpload;
+import com.dao.TravelDao;
+import com.model.Travel;
+
+@WebServlet("/ProfileUploadServlet")
+public class ProfileUploadServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+    // Define a path to store uploaded images on the server
+    private static final String UPLOAD_DIRECTORY = "profile_pics";
+
+    // Configure upload settings
+    private static final int MEMORY_THRESHOLD = 1024 * 1024 * 3; // 3MB
+    private static final int MAX_FILE_SIZE = 1024 * 1024 * 5; // 5MB
+    private static final int MAX_REQUEST_SIZE = 1024 * 1024 * 10; // 10MB
+
+    protected void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        HttpSession session = request.getSession();
+        Travel loggedInUser = (Travel) session.getAttribute("loggedInUser");
+
+        if (loggedInUser == null) {
+            session.setAttribute("errorMsg", "You must be logged in to upload a profile picture.");
+            response.sendRedirect(request.getContextPath() + "/login.jsp");
+            return;
+        }
+
+        if (!ServletFileUpload.isMultipartContent(request)) {
+            session.setAttribute("errorMsg", "Error: Form must has enctype=multipart/form-data.");
+            response.sendRedirect(request.getContextPath() + "/profile.jsp"); // Or your profile page
+            return;
+        }
+
+        DiskFileItemFactory factory = new DiskFileItemFactory();
+        factory.setSizeThreshold(MEMORY_THRESHOLD);
+        factory.setRepository(new File(System.getProperty("java.io.tmpdir"))); // Temp storage
+
+        ServletFileUpload upload = new ServletFileUpload(factory);
+        upload.setFileSizeMax(MAX_FILE_SIZE);
+        upload.setSizeMax(MAX_REQUEST_SIZE);
+
+        // Construct the path to the upload directory relative to the web application
+        // root
+        // NOTE: This relies on the file structure created in the final setup steps
+        String uploadPath = getServletContext().getRealPath("") + File.separator + UPLOAD_DIRECTORY;
+
+        File uploadDir = new File(uploadPath);
+        if (!uploadDir.exists()) {
+            uploadDir.mkdir(); // Create the directory if it doesn't exist
+        }
+
+        String newFileName = null;
+        try {
+            List<FileItem> formItems = upload.parseRequest(request);
+            if (formItems != null && formItems.size() > 0) {
+                for (FileItem item : formItems) {
+                    if (!item.isFormField()) { // Process only file upload field
+                        String originalFileName = new File(item.getName()).getName();
+                        // Ensure it's an image and get extension
+                        String extension = "";
+                        int i = originalFileName.lastIndexOf('.');
+                        if (i > 0) {
+                            extension = originalFileName.substring(i + 1).toLowerCase();
+                        }
+                        if (!extension.equals("jpg") && !extension.equals("jpeg") && !extension.equals("png")
+                                && !extension.equals("gif")) {
+                            session.setAttribute("errorMsg", "Only JPG, PNG, GIF images are allowed.");
+                            response.sendRedirect(request.getContextPath() + "/profile.jsp");
+                            return;
+                        }
+
+                        // Create a unique filename (e.g., user_id + timestamp + extension)
+                        newFileName = "user_" + loggedInUser.getTid() + "_" + System.currentTimeMillis() + "."
+                                + extension;
+                        String filePath = uploadPath + File.separator + newFileName;
+                        File storeFile = new File(filePath);
+                        item.write(storeFile); // Save the file on disk
+
+                        // Update database with the new filename
+                        TravelDao travelDao = new TravelDao();
+                        if (travelDao.updateUserProfilePicture(loggedInUser.getTid(), newFileName) > 0) {
+                            // Update the user object in session
+                            loggedInUser.setProfilePictureFilename(newFileName);
+                            session.setAttribute("loggedInUser", loggedInUser);
+                            session.setAttribute("successMsg", "Profile picture updated successfully!");
+                        } else {
+                            session.setAttribute("errorMsg", "Failed to update profile picture in database.");
+                            // Optionally delete the uploaded file if DB update fails
+                            storeFile.delete();
+                        }
+                        break; // Assuming only one file upload field
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            session.setAttribute("errorMsg", "Error uploading profile picture: " + ex.getMessage());
+            ex.printStackTrace();
+        }
+        response.sendRedirect(request.getContextPath() + "/profile.jsp"); // Redirect back to profile page
+    }
+}
+
+
+RegistrationServlet.java
+----------------------------------
+
+package com.controller;
+
+import java.io.IOException;
+
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+import org.mindrot.jbcrypt.BCrypt; // Added for BCrypt security
+
+import com.dao.TravelDao;
+import com.model.Travel;
+
+@WebServlet("/RegistrationServlet")
+public class RegistrationServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    @Override
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+        String fullname = req.getParameter("fullname");
+        String email = req.getParameter("email");
+        String username = req.getParameter("username");
+        String password = req.getParameter("password");
+        String confirmPassword = req.getParameter("confirm_password");
+
+        HttpSession session = req.getSession();
+        TravelDao dao = new TravelDao();
+
+        if (fullname == null || fullname.trim().isEmpty() ||
+                email == null || email.trim().isEmpty() ||
+                username == null || username.trim().isEmpty() ||
+                password == null || password.isEmpty() ||
+                confirmPassword == null || confirmPassword.isEmpty()) {
+            session.setAttribute("errorMsg", "All fields are required.");
+            resp.sendRedirect(req.getContextPath() + "/registration.jsp");
+            return;
+        }
+
+        if (!password.equals(confirmPassword)) {
+            session.setAttribute("errorMsg", "Passwords do not match.");
+            resp.sendRedirect(req.getContextPath() + "/registration.jsp");
+            return;
+        }
+
+        if (dao.usernameExists(username)) {
+            session.setAttribute("errorMsg", "Username already exists.");
+            resp.sendRedirect(req.getContextPath() + "/registration.jsp");
+            return;
+        }
+
+        if (dao.emailExists(email)) {
+            session.setAttribute("errorMsg", "Email already registered.");
+            resp.sendRedirect(req.getContextPath() + "/registration.jsp");
+            return;
+        }
+
+        // Hashing the Password (CRITICAL FIX)
+        String hashedPassword = BCrypt.hashpw(password, BCrypt.gensalt());
+
+        Travel t = new Travel();
+        t.setTfullname(fullname);
+        t.setTemail(email);
+        t.setTusername(username);
+        t.setTpassword(hashedPassword); // Store the HASHED password!
+
+        if (dao.insertTravelUser(t) > 0) {
+            session.setAttribute("successMsg", "Registration successful! Please login.");
+            resp.sendRedirect(req.getContextPath() + "/login.jsp");
+        } else {
+            session.setAttribute("errorMsg", "Registration failed. Please try again.");
+            resp.sendRedirect(req.getContextPath() + "/registration.jsp");
+        }
+    }
+}
+
+
+ViewBookingsServlet.java
+-------------------------------------
+
+package com.controller;
+
+import java.io.IOException;
+import java.util.List;
+
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
+
+import com.dao.BookingDao;
+import com.model.Booking;
+import com.model.Travel;
+
+@WebServlet("/my-bookings")
+public class ViewBookingsServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        HttpSession session = request.getSession();
+        Travel loggedInUser = (Travel) session.getAttribute("loggedInUser");
+
+        if (loggedInUser == null) {
+            session.setAttribute("errorMsg", "Please log in to view your bookings.");
+            response.sendRedirect(request.getContextPath() + "/login.jsp");
+            return;
+        }
+
+        BookingDao bookingDao = new BookingDao();
+        List<Booking> bookingList = bookingDao.getAllBookingsByUserId(loggedInUser.getTid());
+
+        request.setAttribute("bookingList", bookingList);
+        request.getRequestDispatcher("/my_bookings.jsp").forward(request, response);
+    }
+}
+
+
+ViewPackagesServlet.java
+--------------------------------------
+
+package com.controller;
+
+import java.io.IOException;
+import java.util.List;
+
+import javax.servlet.RequestDispatcher;
+import javax.servlet.ServletException;
+import javax.servlet.annotation.WebServlet;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+
+import com.dao.PackageDao;
+import com.model.PackageInfo;
+
+@WebServlet("/view-packages") // This will be the URL to hit
+public class ViewPackagesServlet extends HttpServlet {
+    private static final long serialVersionUID = 1L;
+
+    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+            throws ServletException, IOException {
+        PackageDao packageDao = new PackageDao();
+        List<PackageInfo> packageList = packageDao.getAllPackages();
+        request.setAttribute("packageList", packageList);
+        RequestDispatcher dispatcher = request.getRequestDispatcher("/package.jsp"); // Forward to the JSP
+        dispatcher.forward(request, response);
+    }
+}
+
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+>>:\Webapp1\Webapp1\src\main\java\com\dao
+
+BookingDao.java
+------------------------
+
+package com.dao;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types; // For setting SQL NULL
+import java.util.ArrayList;
+import java.util.List;
+
+import com.controller.ViewBookingsServlet;
+import com.model.Booking;
+
+public class BookingDao {
+
+    public int insertBooking(Booking booking) {
+        int check = 0;
+        // Assumes a 'bookings' table exists with these columns.
+        String sql = "INSERT INTO bookings(user_tid, fullname, email, phone, destination, travel_date, message) VALUES (?,?,?,?,?,?,?)";
+        try (Connection con = TravelDao.getConnection(); // Reuse connection method
+                PreparedStatement pst = con.prepareStatement(sql)) {
+
+            // 1. User TID (Can be null if not logged in)
+            if (booking.getUserTid() != null) {
+                pst.setInt(1, booking.getUserTid());
+            } else {
+                pst.setNull(1, Types.INTEGER);
+            }
+
+            // 2-5. Basic Details
+            pst.setString(2, booking.getFullname());
+            pst.setString(3, booking.getEmail());
+            pst.setString(4, booking.getPhone());
+            pst.setString(5, booking.getDestination());
+
+            // 6. Travel Date
+            if (booking.getTravelDate() != null) {
+                pst.setDate(6, new java.sql.Date(booking.getTravelDate().getTime()));
+            } else {
+                pst.setNull(6, Types.DATE);
+            }
+
+            // 7. Message
+            pst.setString(7, booking.getMessage());
+
+            check = pst.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return check;
+    }
+
+    public List<Booking> getAllBookingsByUserId(int userTid) {
+        List<Booking> bookings = new ArrayList<>();
+        // Note: Assumes columns were added in DB setup from the previous steps
+        String sql = "SELECT bid, fullname, email, phone, destination, travel_date, message, booking_time FROM bookings WHERE user_tid = ? ORDER BY booking_time DESC";
+
+        try (Connection con = TravelDao.getConnection();
+                PreparedStatement pst = con.prepareStatement(sql)) {
+
+            pst.setInt(1, userTid);
+
+            try (ResultSet rs = pst.executeQuery()) {
+                while (rs.next()) {
+                    Booking booking = new Booking();
+                    booking.setBid(rs.getInt("bid"));
+                    booking.setFullname(rs.getString("fullname"));
+                    booking.setEmail(rs.getString("email"));
+                    booking.setPhone(rs.getString("phone"));
+                    booking.setDestination(rs.getString("destination"));
+                    // Use standard Date format for retrieval
+                    booking.setTravelDate(rs.getDate("travel_date"));
+                    booking.setMessage(rs.getString("message"));
+                    booking.setBookingTime(rs.getTimestamp("booking_time"));
+                    booking.setUserTid(userTid); // Set the ID for completeness
+                    bookings.add(booking);
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return bookings;
+    }
+}
+
+
+PackageDao.java
+-------------------------
+
+package com.dao;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.model.PackageInfo;
+
+public class PackageDao {
+    public List<PackageInfo> getAllPackages() {
+        List<PackageInfo> packages = new ArrayList<>();
+        String sql = "SELECT id, name, description, duration, features, price, image_url FROM packages ORDER BY name";
+        try (Connection con = TravelDao.getConnection(); // Reuse connection from TravelDao
+                PreparedStatement pst = con.prepareStatement(sql);
+                ResultSet rs = pst.executeQuery()) {
+
+            if (con == null) {
+                System.err.println("PackageDAO: DB Connection is null.");
+                return packages;
+            }
+
+            while (rs.next()) {
+                PackageInfo pkg = new PackageInfo();
+                pkg.setId(rs.getInt("id"));
+                pkg.setName(rs.getString("name"));
+                pkg.setDescription(rs.getString("description"));
+                pkg.setDuration(rs.getString("duration"));
+                pkg.setFeatures(rs.getString("features"));
+                pkg.setPrice(rs.getDouble("price"));
+                pkg.setImageUrl(rs.getString("image_url"));
+                packages.add(pkg);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return packages;
+    }
+}
+
+
+TravelDao.java
+----------------------
+
+package com.dao;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.model.Travel;
+
+public class TravelDao {
+
+    private static final String JDBC_DRIVER = "com.mysql.cj.jdbc.Driver";
+    private static final String DB_URL = "jdbc:mysql://localhost:3306/sangam"; // Ensure 'sangam' DB exists
+    // CRITICAL FIX: Changed from "root" to the new application user
+    private static final String USER = "root"; // <--- Force the root user
+    private static final String PASS = "";
+
+    public static Connection getConnection() {
+        Connection con = null;
+        try {
+            Class.forName(JDBC_DRIVER);
+            con = DriverManager.getConnection(DB_URL, USER, PASS);
+        } catch (ClassNotFoundException e) {
+            // This means the MySQL driver JAR is missing from WEB-INF/lib
+            System.err.println("JDBC Driver Not Found! Please check your WEB-INF/lib folder.");
+            e.printStackTrace();
+        } catch (SQLException e) {
+            // THIS CATCHES THE ERROR (WRONG USER/PASS, WRONG DB, NO MYSQL SERVER)
+            System.err.println("--- MySQL CONNECTION FAILED ---");
+            System.err.println("Error Code: " + e.getErrorCode());
+            System.err.println("SQL State: " + e.getSQLState());
+            System.err.println("Message: " + e.getMessage()); // Print the actual error from MySQL
+            e.printStackTrace();
+        }
+        return con;
+    }
+
+    public int insertTravelUser(Travel t) {
+        int check = 0;
+        // Tpassword column stores the BCrypt HASH
+        String sql = "INSERT INTO travel(Tfullname, Temail, Tusername, Tpassword) VALUES (?,?,?,?)";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            pst.setString(1, t.getTfullname());
+            pst.setString(2, t.getTemail());
+            pst.setString(3, t.getTusername());
+            pst.setString(4, t.getTpassword()); // Insert the HASH
+            check = pst.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return check;
+    }
+
+    public Travel getTravelUserByUsername(String username) {
+        Travel t = null;
+        String sql = "SELECT tid, tfullname, temail, tusername, tpassword, profile_picture_filename FROM travel WHERE tusername = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            if (con == null) {
+                System.err.println("DAO: DB Connection is null for getTravelUserByUsername");
+                return null;
+            }
+            pst.setString(1, username);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    t = new Travel();
+                    t.setTid(rs.getInt("tid"));
+                    t.setTfullname(rs.getString("tfullname"));
+                    t.setTemail(rs.getString("temail"));
+                    t.setTusername(rs.getString("tusername"));
+                    t.setTpassword(rs.getString("tpassword")); // This is the HASH
+                    // CRITICAL FIX: Removed the extraneous 'columnLabel:' syntax
+                    t.setProfilePictureFilename(rs.getString("profile_picture_filename"));
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return t;
+    }
+
+    public int deleteTravelUser(int tid) {
+        int check = 0;
+        String sql = "DELETE FROM travel WHERE tid = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            pst.setInt(1, tid);
+            check = pst.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return check;
+    }
+
+    public Travel getTravelUserById(int tid) {
+        Travel t = null;
+        String sql = "SELECT tfullname, temail, tusername, tpassword, profile_picture_filename FROM travel WHERE tid = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            if (con == null) {
+                System.err.println("DAO: DB Connection is null for getTravelUserById");
+                return null;
+            }
+            pst.setInt(1, tid);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    t = new Travel();
+                    t.setTid(tid);
+                    t.setTfullname(rs.getString("tfullname"));
+                    t.setTemail(rs.getString("temail"));
+                    t.setTusername(rs.getString("tusername"));
+                    t.setTpassword(rs.getString("tpassword"));
+                    // CRITICAL FIX: Removed the extraneous 'columnLabel:' syntax
+                    t.setProfilePictureFilename(rs.getString("profile_picture_filename"));
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return t;
+    }
+
+    public List<Travel> getAllTravelUsers() {
+        List<Travel> list = new ArrayList<>();
+        String sql = "SELECT tid, tfullname, temail, tusername, tpassword FROM travel";
+        try (Connection con = getConnection();
+                PreparedStatement pst = con.prepareStatement(sql);
+                ResultSet rs = pst.executeQuery()) {
+            while (rs.next()) {
+                Travel t = new Travel();
+                t.setTid(rs.getInt("tid"));
+                t.setTfullname(rs.getString("tfullname"));
+                t.setTemail(rs.getString("temail"));
+                t.setTusername(rs.getString("tusername"));
+                t.setTpassword(rs.getString("tpassword"));
+                list.add(t);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return list;
+    }
+
+    public int updateTravelUser(Travel t) {
+        int check = 0;
+        String sql = "UPDATE travel SET tfullname=?, temail=?, tusername=?, tpassword=? WHERE tid=?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            pst.setString(1, t.getTfullname());
+            pst.setString(2, t.getTemail());
+            pst.setString(3, t.getTusername());
+            pst.setString(4, t.getTpassword()); // Must be the HASH if changed
+            pst.setInt(5, t.getTid());
+            check = pst.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return check;
+    }
+
+    public boolean usernameExists(String username) {
+        String sql = "SELECT COUNT(*) FROM travel WHERE tusername = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            pst.setString(1, username);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt(1) > 0;
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return false;
+    }
+
+    public boolean emailExists(String email) {
+        String sql = "SELECT COUNT(*) FROM travel WHERE temail = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            pst.setString(1, email);
+            try (ResultSet rs = pst.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getInt(1) > 0;
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return false;
+    }
+
+    public int updateUserProfilePicture(int tid, String filename) {
+        int check = 0;
+        String sql = "UPDATE travel SET profile_picture_filename = ? WHERE tid = ?";
+        try (Connection con = getConnection(); PreparedStatement pst = con.prepareStatement(sql)) {
+            if (con == null) {
+                System.err.println("DAO: DB Connection is null for updateUserProfilePicture");
+                return 0;
+            }
+            pst.setString(1, filename);
+            pst.setInt(2, tid);
+            check = pst.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return check;
+    }
+}
+
+
+//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+>>:\Webapp1\Webapp1\src\main\java\com\model
+
+Booking.java
+-------------------
+
+package com.model;
+
+import java.util.Date;
+
+public class Booking {
+    private int bid;
+    private Integer userTid; // Can be null if not logged in
+    private String fullname;
+    private String email;
+    private String phone;
+    private String destination;
+    private Date travelDate;
+    private String message;
+    private Date bookingTime; // Automatically set by DB or on insertion
+
+    // Getters and Setters
+    public int getBid() {
+        return bid;
+    }
+
+    public void setBid(int bid) {
+        this.bid = bid;
+    }
+
+    public Integer getUserTid() {
+        return userTid;
+    }
+
+    public void setUserTid(Integer userTid) {
+        this.userTid = userTid;
+    }
+
+    public String getFullname() {
+        return fullname;
+    }
+
+    public void setFullname(String fullname) {
+        this.fullname = fullname;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getPhone() {
+        return phone;
+    }
+
+    public void setPhone(String phone) {
+        this.phone = phone;
+    }
+
+    public String getDestination() {
+        return destination;
+    }
+
+    public void setDestination(String destination) {
+        this.destination = destination;
+    }
+
+    public Date getTravelDate() {
+        return travelDate;
+    }
+
+    public void setTravelDate(Date travelDate) {
+        this.travelDate = travelDate;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public void setMessage(String message) {
+        this.message = message;
+    }
+
+    public Date getBookingTime() {
+        return bookingTime;
+    }
+
+    public void setBookingTime(Date bookingTime) {
+        this.bookingTime = bookingTime;
+    }
+
+    @Override
+    public String toString() {
+        return "Booking [bid=" + bid + ", userTid=" + userTid + ", fullname=" + fullname + ", email=" + email
+                + ", phone=" + phone + ", destination=" + destination + ", travelDate=" + travelDate + ", message="
+                + message + ", bookingTime=" + bookingTime + "]";
+    }
+}
+
+
+PackageInfo.java
+-------------------------
+
+package com.model;
+
+public class PackageInfo {
+    private int id;
+    private String name;
+    private String description;
+    private String duration; // e.g., "5 Nights"
+    private String features; // e.g., "Flight + Hotel | City Tour"
+    private double price;
+    private String imageUrl; // Optional
+
+    // Constructors, Getters, and Setters
+    public PackageInfo() {
+    }
+
+    public PackageInfo(int id, String name, String description, String duration, String features, double price,
+            String imageUrl) {
+        this.id = id;
+        this.name = name;
+        this.description = description;
+        this.duration = duration;
+        this.features = features;
+        this.price = price;
+        this.imageUrl = imageUrl;
+    }
+
+    public int getId() {
+        return id;
+    }
+
+    public void setId(int id) {
+        this.id = id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public void setDescription(String description) {
+        this.description = description;
+    }
+
+    public String getDuration() {
+        return duration;
+    }
+
+    public void setDuration(String duration) {
+        this.duration = duration;
+    }
+
+    public String getFeatures() {
+        return features;
+    }
+
+    public void setFeatures(String features) {
+        this.features = features;
+    }
+
+    public double getPrice() {
+        return price;
+    }
+
+    public void setPrice(double price) {
+        this.price = price;
+    }
+
+    public String getImageUrl() {
+        return imageUrl;
+    }
+
+    public void setImageUrl(String imageUrl) {
+        this.imageUrl = imageUrl;
+    }
+}
+
+
+Travel.java
+----------------
+
+package com.model;
+
+public class Travel { // Represents a User
+
+    private int tid;
+    private String tfullname;
+    private String temail;
+    private String tusername;
+    private String tpassword;
+    private String profilePictureFilename; // The new field for profile pictures
+
+    // Getter and Setter for the new field
+    public String getProfilePictureFilename() {
+        return profilePictureFilename;
+    }
+
+    public void setProfilePictureFilename(String profilePictureFilename) {
+        this.profilePictureFilename = profilePictureFilename;
+    }
+
+    @Override
+    public String toString() {
+        return "Travel [tid=" + tid + ", tfullname=" + tfullname + ", temail=" + temail + ", tusername=" + tusername
+                + ", tpassword=" + tpassword + ", profilePictureFilename=" + profilePictureFilename + "]";
+    }
+
+    // Getters and setters for tid, tfullname, temail, tusername, tpassword
+    public int getTid() {
+        return tid;
+    }
+
+    public void setTid(int tid) {
+        this.tid = tid;
+    }
+
+    public String getTfullname() {
+        return tfullname;
+    }
+
+    public void setTfullname(String tfullname) {
+        this.tfullname = tfullname;
+    }
+
+    public String getTemail() {
+        return temail;
+    }
+
+    public void setTemail(String temail) {
+        this.temail = temail;
+    }
+
+    public String getTusername() {
+        return tusername;
+    }
+
+    public void setTusername(String tusername) {
+        this.tusername = tusername;
+    }
+
+    public String getTpassword() {
+        return tpassword;
+    }
+
+    public void setTpassword(String tpassword) {
+        this.tpassword = tpassword;
+    }
+}
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+>>:\Webapp1\Webapp1\src\main\webapp
+
+_navbar.jsp
+-----------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+
+<div class="navbar">
+    <h1><a href="${pageContext.request.contextPath}/index.jsp" style="color: #FFD700; text-decoration: none;">Travel Management</a></h1>
+    <div>
+        <a href="${pageContext.request.contextPath}/index.jsp">Home</a>
+        <a href="${pageContext.request.contextPath}/view-packages">Packages</a>  
+        <a href="${pageContext.request.contextPath}/services.jsp">Services</a>
+        <a href="${pageContext.request.contextPath}/about.jsp">About</a>
+        <a href="${pageContext.request.contextPath}/contact.jsp">Contact</a>
+        
+        <c:choose>
+            <c:when test="${not empty sessionScope.loggedInUser}">
+                <%-- Determine image path for navbar --%>
+                <c:set var="navDefaultAvatar" value="${pageContext.request.contextPath}/images/default_avatar.png" />
+                <c:set var="navProfilePicPath">
+                    <c:choose>
+                        <c:when test="${not empty sessionScope.loggedInUser.profilePictureFilename}">
+                            ${pageContext.request.contextPath}/profile_pics/${sessionScope.loggedInUser.profilePictureFilename}
+                        </c:when>
+                        <c:otherwise>
+                            ${navDefaultAvatar}
+                        </c:otherwise>
+                    </c:choose>
+                </c:set>
+                
+                <a href="${pageContext.request.contextPath}/my-bookings">My Bookings</a>  <%-- Correct link --%>
+                
+                <%-- RESTORED ALIGNMENT STYLES HERE --%>
+                <a href="${pageContext.request.contextPath}/profile.jsp" style="padding: 5px 10px; display: inline-flex; align-items: center;">
+                    <img src="${navProfilePicPath}" alt="P" 
+                         style="width: 30px; height: 30px; border-radius: 50%; margin-right: 8px; border: 1px solid #FFD700;"
+                         onerror="this.onerror=null; this.src='${navDefaultAvatar}';">
+                    <span style="color: white; font-size: 0.9em;">Welcome, <c:out value="${sessionScope.loggedInUser.tusername}"/>!</span>
+                </a>
+                
+                <a href="${pageContext.request.contextPath}/LogoutServlet">Logout</a>
+                
+                <%-- **END CORRECTED AND COMBINED BLOCK** --%>
+                
+            </c:when>
+            <c:otherwise>
+                <a href="${pageContext.request.contextPath}/login.jsp">Login</a>
+                <a href="${pageContext.request.contextPath}/registration.jsp">Register</a>
+            </c:otherwise>
+        </c:choose>
+    </div>
+</div>
+
+<%-- Display Success/Error Messages --%>
+<c:if test="${not empty sessionScope.successMsg}">
+    <div style="padding: 15px; background-color: #4CAF50; color: white; text-align: center; margin-bottom:10px; border-radius: 5px;">
+        <c:out value="${sessionScope.successMsg}"/>
+    </div>
+    <c:remove var="successMsg" scope="session"/>
+</c:if>
+
+<c:if test="${not empty sessionScope.errorMsg}">
+    <div style="padding: 15px; background-color: #f44336; color: white; text-align: center; margin-bottom:10px; border-radius: 5px;">
+        <c:out value="${sessionScope.errorMsg}"/>
+    </div>
+    <c:remove var="errorMsg" scope="session"/>
+</c:if>
+
+
+about.jsp
+-------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>About Us - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body {
+            background: linear-gradient(to right, #002853, #008891); /* Consistent gradient */
+            color: white;
+            line-height: 1.7; /* Slightly more line height for readability */
+        }
+
+        /* Navbar styles (assuming _navbar.jsp is included) */
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration:none; }
+        .navbar h1 { color: #FFD700; font-size: 24px; }
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+        
+        .page-hero {
+            text-align: center;
+            padding: 50px 10%;
+            font-size: 2.2em;
+            font-weight: bold;
+            background: rgba(0, 136, 145, 0.85);
+            color: #FFD700;
+            margin-bottom: 30px;
+        }
+
+        .content-container {
+            width: 70%; /* Similar to booking container width */
+            max-width: 900px; /* Max width for readability */
+            margin: 40px auto;
+            background: rgba(255, 255, 255, 0.08); /* Semi-transparent background */
+            padding: 30px 40px; /* Good padding */
+            border-radius: 15px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+        }
+        
+        .content-container h2 {
+            text-align: center;
+            margin-bottom: 25px;
+            font-size: 2em;
+            color: #FFD700; /* Gold title */
+        }
+
+        .content-container p {
+            font-size: 1.05em; /* Slightly larger for readability */
+            color: #f0f0f0; /* Light text color */
+            margin-bottom: 20px;
+            text-align: justify; /* Justified text for a more formal look */
+        }
+        
+        .content-container p:last-child {
+            margin-bottom: 0;
+        }
+
+        .content-container strong { /* For emphasizing points */
+            color: #FFD700;
+            font-weight: 600;
+        }
+
+        .footer {
+            background: rgba(0, 40, 83, 0.95);
+            color: white;
+            text-align: center;
+            padding: 25px 20px;
+            margin-top: 40px;
+        }
+        
+        @media screen and (max-width: 768px) {
+            .content-container { width: 90%; padding: 25px 20px;}
+            .page-hero { font-size: 1.8em; padding: 40px 5%;}
+            .navbar { flex-direction: column; padding: 15px 5%;}
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+        }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="page-hero">
+        About Travel Management System
+    </div>
+
+    <div class="content-container">
+        <h2>Our Story & Mission</h2>
+        <p>
+            Welcome to <strong>Travel Management System</strong>, your trusted partner in crafting unforgettable travel experiences. Founded with a passion for exploration and a commitment to exceptional service, we aim to make your dream vacations a reality. We believe that travel broadens the mind and enriches the soul, and our goal is to provide seamless, inspiring, and personalized journeys for every traveler.
+        </p>
+        <p>
+            Our mission is to simplify the complexities of travel planning by offering a comprehensive suite of services, from easy flight and hotel bookings to curated tour packages and personalized itineraries. We leverage cutting-edge technology and a dedicated team of travel experts to ensure you receive the best deals, unparalleled support, and a hassle-free booking process from start to finish.
+        </p>
+        <p>
+            Whether you're planning a relaxing beach getaway, an adventurous trek, a cultural city tour, or a crucial business trip, Travel Management System is here to guide you every step of the way. We are committed to responsible tourism and strive to create positive impacts on the destinations we serve.
+        </p>
+        <p>
+            Thank you for choosing us. Let's explore the world together!
+        </p>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+booking.jsp
+----------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Book Your Trip - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body { background: linear-gradient(to right, #002853, #008891); color: white; }
+        
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration:none; }
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+        
+        .hero { text-align: center; padding: 50px 10%; font-size: 2.2em; font-weight: bold; background: rgba(0, 136, 145, 0.85); color: #FFD700; margin-top: 20px;}
+        .booking-container { width: 70%; max-width: 800px; margin: 40px auto; background: rgba(255, 255, 255, 0.08); padding: 30px 35px; border-radius: 15px; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+        .booking-container h2 { text-align:center; margin-bottom: 25px; font-size: 1.8em; color: #FFD700;}
+        label { display: block; margin: 12px 0 6px; font-weight: 500; }
+        input, select, textarea { width: 100%; padding: 12px; margin-bottom: 15px; border: 1px solid rgba(255,255,255,0.3); border-radius: 8px; background: rgba(255, 255, 255, 0.15); color: white; font-size: 1em;}
+        input::placeholder, textarea::placeholder { color: #ccc; }
+        select option { background-color: #004f63; color: white; } /* Styling for dropdown options */
+        button { width: 100%; padding: 15px; background: #FFD700; color: #002853; border: none; border-radius: 10px; font-size: 1.1em; cursor: pointer; transition: 0.3s; margin-top:15px; font-weight: 600;}
+        button:hover { background: #FFA500; color: white;}
+        .footer { background: rgba(0, 40, 83, 0.95); color: white; text-align: center; padding: 25px 20px; margin-top: 40px; }
+        @media screen and (max-width: 768px) { 
+            .booking-container { width: 90%; padding: 25px 20px;} 
+            .hero { font-size: 1.8em; padding: 40px 5%;} 
+            .navbar { flex-direction: column; padding: 15px 5%;}
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+        }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="hero">
+        Book Your Dream Trip 🌍✈️
+    </div>
+
+    <div class="booking-container">
+        <h2>Travel Booking Form</h2>
+        <form action="${pageContext.request.contextPath}/BookingServlet" method="POST">
+            <label for="name">Full Name:</label>
+            <input type="text" id="name" name="name" value="${not empty sessionScope.loggedInUser ? sessionScope.loggedInUser.tfullname : ''}" required>
+
+            <label for="email">Email Address:</label>
+            <input type="email" id="email" name="email" value="${not empty sessionScope.loggedInUser ? sessionScope.loggedInUser.temail : ''}" required>
+
+            <label for="phone">Phone Number:</label>
+            <input type="tel" id="phone" name="phone" placeholder="e.g., +1-555-123-4567" required>
+
+            <label for="destination">Select Destination:</label>
+            <select id="destination" name="destination" required>
+                <option value="">-- Choose a destination --</option>
+                <option value="paris">Paris, France</option>
+                <option value="maldives">Maldives</option>
+                <option value="dubai">Dubai, UAE</option>
+                <option value="bali">Bali, Indonesia</option>
+                <option value="newyork">New York, USA</option>
+                <option value="rome">Rome, Italy</option>
+                <option value="tokyo">Tokyo, Japan</option>
+            </select>
+
+            <label for="date">Travel Date:</label>
+            <input type="date" id="date" name="date" required min="${java.time.LocalDate.now().plusDays(1)}">
+
+            <label for="message">Special Requests or Notes:</label>
+            <textarea id="message" name="message" rows="4" placeholder="Any preferences, allergies, or additional information..."></textarea>
+
+            <button type="submit">Submit Booking</button>
+        </form>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+contact.jsp
+-------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Contact Us - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* Shared styles (from package.jsp or common.css) */
+        body { font-family: 'Poppins', sans-serif; margin: 0; padding: 0; background: linear-gradient(to right, #002853, #008891); color: #333; }
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); position: sticky; top: 0; z-index: 1000;}
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration: none;}
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+        .footer { background: rgba(0, 40, 83, 0.95); color: white; padding: 25px 20px; margin-top: 40px; text-align: center; }
+
+        /* Page specific styles */
+        .contact-page-container { width: 60%; max-width: 700px; margin: 50px auto; background: white; padding: 30px 35px; border-radius: 15px; box-shadow: 0 6px 20px rgba(0,0,0,0.15); text-align: left;}
+        .contact-page-container h2 { text-align:center; margin-bottom: 25px; font-size: 2em; color: #005073;}
+        .contact-page-container p { margin-bottom: 20px; line-height: 1.6; color: #555; text-align: center;}
+        .contact-info p { margin-bottom: 10px; }
+        .contact-info strong { color: #0077A2; }
+         @media screen and (max-width: 768px) {
+            .navbar { flex-direction: column; padding: 15px 5%;}
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+            .contact-page-container { width: 90%; }
+        }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="contact-page-container">
+        <h2>Get in Touch</h2>
+        <p>We'd love to hear from you! Whether you have a question about our packages, pricing, need assistance, or anything else, our team is ready to answer all your questions.</p>
+        
+        <div class="contact-info">
+            <p><strong>Email:</strong> <a href="mailto:support@travelventures.com">support@travelventures.com</a></p>
+            <p><strong>Phone:</strong> +1 (555) 123-4567</p>
+            <p><strong>Address:</strong> 123 Travel Lane, Adventure City, World</p>
+        </div>
+        <p style="text-align:center; margin-top:30px;">
+            <a href="mailto:support@travelventures.com?subject=Travel Inquiry" class="package-book-btn" style="display: inline-block; background: #FFD700; color: #002853; padding: 12px 25px; text-decoration: none; border-radius: 8px; font-weight: 600; transition: 0.3s;">Send us an Email</a>
+        </p>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+index.jsp
+-----------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Travel Management System</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body { background-color: #f4f4f4; text-align: center; }
+        
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration: none;}
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+
+        .hero { padding: 50px 20px; background: linear-gradient(to right, #002853, #008891); color: white; } /* Updated gradient */
+        .hero img { width: 100%; max-width: 800px; max-height: 400px; border-radius: 10px; box-shadow: 0px 4px 8px rgba(0,0,0,0.3); object-fit: cover; margin-bottom: 20px;}
+        .hero h2 { font-size: 2.8em; margin: 20px 0; color: #FFD700;} /* Updated color */
+        .hero p { font-size: 1.2em; margin-bottom: 30px; }
+        .hero .btn { background: #FFD700; color: #002853; padding: 12px 25px; text-decoration: none; font-size: 18px; border-radius: 8px; transition: 0.3s; font-weight: 600;}
+        .hero .btn:hover { background: #FFA500; color: white;}
+
+        .services { padding: 50px 20px; background: white; }
+        .services h2 { color: #333; font-size: 2.5em; margin-bottom: 30px; }
+        .service-container { display: flex; justify-content: center; flex-wrap: wrap; gap: 30px; }
+        .service-card { background: #fff; width: 320px; padding: 25px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); transition: transform 0.3s ease, box-shadow 0.3s ease; text-align: left;}
+        .service-card:hover { transform: translateY(-10px); box-shadow: 0 8px 25px rgba(0,0,0,0.15); }
+        .service-card img { width: 100%; height: 200px; border-radius: 8px; object-fit: cover; margin-bottom: 15px;}
+        .service-card h3 { color: #005073; margin: 15px 0 10px; font-size: 1.5em;}
+        .service-card p { color: #555; font-size: 1em; line-height: 1.6;}
+
+        .footer { background: rgba(0, 40, 83, 0.95); color: white; padding: 25px 20px; margin-top: 40px; }
+        @media screen and (max-width: 768px) { 
+            .service-container { flex-direction: column; align-items: center; } 
+            .hero img {width: 90%;} 
+            .navbar { flex-direction: column; padding: 15px 5%;}
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+        }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="hero">
+        <img src="${pageContext.request.contextPath}/images/hero-bg.jpg" alt="Beautiful Travel Destination">
+        <h2>Your Next Adventure Awaits!</h2>
+        <p>Explore breathtaking destinations and create unforgettable memories with us.</p>
+        <a href="${pageContext.request.contextPath}/view-packages" class="btn">Discover Packages</a>
+    </div>
+
+    <div class="services">
+        <h2>Our Premier Services</h2>
+        <div class="service-container">
+            <div class="service-card">
+                <img src="${pageContext.request.contextPath}/images/flight.jpg" alt="Flight Booking">
+                <h3>Flight Booking</h3>
+                <p>Find and book affordable flights to your dream destinations worldwide with ease.</p>
+            </div>
+            <div class="service-card">
+                <img src="${pageContext.request.contextPath}/images/hotel.jpg" alt="Hotel Reservations">
+                <h3>Hotel Reservations</h3>
+                <p>Discover a wide range of hotels, from luxury resorts to cozy B&Bs, at the best prices.</p>
+            </div>
+            <div class="service-card">
+                <img src="${pageContext.request.contextPath}/images/tours.jpg" alt="Tour Packages">
+                <h3>Custom Tour Packages</h3>
+                <p>Enjoy curated tour packages or let us tailor an exciting holiday just for you.</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+login.jsp
+----------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Login - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Poppins', sans-serif; margin: 0; padding: 0; background: linear-gradient(to right, #002853, #008891); text-align: center; display: flex; flex-direction: column; min-height: 100vh; justify-content: center; align-items: center;}
+        .container { width: 90%; max-width: 400px; margin: 20px auto; background: rgba(255, 255, 255, 0.1); padding: 35px 30px; border-radius: 15px; box-shadow: 0px 4px 20px rgba(0,0,0,0.2); color:white;}
+        h2 { color: #FFD700; font-size: 2.2em; margin-bottom: 25px; }
+        input[type="text"], input[type="password"] { width: 100%; padding: 12px; margin: 10px 0; border: none; border-radius: 8px; background: rgba(255, 255, 255, 0.2); color: white; box-sizing: border-box; font-size: 1em;}
+        input::placeholder { color: #ddd; }
+        .btn { background: #FFD700; color: #002853; padding: 14px; border: none; cursor: pointer; font-size: 1.1em; border-radius: 10px; transition: 0.3s; width: 100%; font-weight: 600; margin-top: 10px;}
+        .btn:hover { background: #FFA500; color: white;}
+        .register-link { margin-top: 20px; display: block; color: white; font-size: 0.9em;}
+        .register-link a { color: #FFD700; text-decoration: none; font-weight: bold;}
+        .register-link a:hover { text-decoration: underline;}
+
+        .navbar-wrapper { width: 100%; position: absolute; top: 0; left: 0; z-index: 10; }
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration: none;}
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+         body { padding-top: 80px; /* Adjust based on navbar height */ }
+    </style>
+</head>
+<body>
+    <div class="navbar-wrapper">
+        <jsp:include page="_navbar.jsp" />
+    </div>
+
+    <div class="container">
+        <h2>Welcome Back!</h2>
+        <form action="${pageContext.request.contextPath}/LoginServlet" method="post">
+            <input type="text" placeholder="Username" name="username" required>
+            <input type="password" placeholder="Password" name="password" required>
+            <button type="submit" class="btn">Login</button>
+        </form>
+        <p class="register-link">Don't have an account? <a href="${pageContext.request.contextPath}/registration.jsp">Register here</a></p>
+    </div>
+</body>
+</html>
+
+
+my_bookings.jsp
+--------------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>My Bookings - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* CSS from profile.jsp or general styles */
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body { background: linear-gradient(to right, #002853, #008891); color: white; padding-top: 80px; line-height: 1.6;}
+        .navbar-wrapper { width: 100%; position: fixed; top: 0; z-index: 1000; }
+        /* Add more styles for the table and container */
+        .bookings-container { width: 85%; max-width: 1200px; margin: 40px auto; background: rgba(255, 255, 255, 0.08); padding: 30px; border-radius: 15px; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+        .bookings-container h2 { text-align: center; color: #FFD700; margin-bottom: 30px; font-size: 2em;}
+        
+        .booking-table { width: 100%; border-collapse: collapse; margin-top: 20px;}
+        .booking-table th, .booking-table td { 
+            padding: 12px; 
+            border: 1px solid rgba(255, 255, 255, 0.3); 
+            text-align: left; 
+            font-size: 0.9em;
+        }
+        .booking-table th { background-color: rgba(255, 215, 0, 0.2); color: #FFD700; font-weight: 600;}
+        .booking-table tr:nth-child(even) { background-color: rgba(0, 0, 0, 0.05); }
+        .booking-table td a { color: #FFD700; text-decoration: none;}
+        .footer { background: rgba(0, 40, 83, 0.95); color: white; text-align: center; padding: 25px 20px; margin-top: 50px; }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="bookings-container">
+        <h2>Your Past and Upcoming Trips</h2>
+        <c:choose>
+            <c:when test="${not empty bookingList}">
+                <table class="booking-table">
+                    <thead>
+                        <tr>
+                            <th>Booking ID</th>
+                            <th>Destination</th>
+                            <th>Travel Date</th>
+                            <th>Booked On</th>
+                            <th>Email/Phone</th>
+                            <th>Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <c:forEach var="booking" items="${bookingList}">
+                            <tr>
+                                <td><c:out value="${booking.bid}"/></td>
+                                <td><c:out value="${booking.destination}"/></td>
+                                <td><fmt:formatDate value="${booking.travelDate}" pattern="MMM dd, yyyy"/></td>
+                                <td><fmt:formatDate value="${booking.bookingTime}" pattern="MMM dd, yyyy HH:mm"/></td>
+                                <td><c:out value="${booking.email}"/> / <c:out value="${booking.phone}"/></td>
+                                <td><c:out value="${booking.message}"/></td>
+                            </tr>
+                        </c:forEach>
+                    </tbody>
+                </table>
+            </c:when>
+            <c:otherwise>
+                <p style="text-align: center; font-size: 1.2em; color: #E0E0E0;">You do not have any past bookings yet.</p>
+                <p style="text-align: center; margin-top: 20px;"><a href="${pageContext.request.contextPath}/view-packages" style="color: #FFD700; text-decoration: underline;">Book your first trip now!</a></p>
+            </c:otherwise>
+        </c:choose>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+package.jsp
+--------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/fmt" prefix="fmt" %> <%-- For price formatting --%>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Our Travel Packages - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body {
+            background: linear-gradient(to right, #002853, #008891); /* Gradient from booking.jsp */
+            color: white;
+            line-height: 1.6;
+        }
+
+        /* Navbar styles (assuming _navbar.jsp is included and styled similarly) */
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration:none; }
+        .navbar h1 { color: #FFD700; font-size: 24px; } /* If h1 is not a link */
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+        
+        .page-hero { /* Similar to hero section on booking.jsp */
+            text-align: center;
+            padding: 50px 10%; /* Adjusted padding */
+            font-size: 2.2em;   /* Adjusted font size */
+            font-weight: bold;
+            background: rgba(0, 136, 145, 0.85); /* Slightly different shade or same as booking hero */
+            color: #FFD700;
+            margin-bottom: 30px; /* Space before content */
+        }
+
+        .packages-container {
+            width: 85%; /* Wider container for packages */
+            max-width: 1200px;
+            margin: 40px auto;
+            padding: 20px; /* Less padding than booking form container */
+        }
+        
+        .packages-container h2 { /* Title within the container */
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2em;
+            color: #FFD700; /* Gold title */
+        }
+
+        .packages-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); /* Responsive grid */
+            gap: 30px; /* Space between package cards */
+        }
+
+        .package-card {
+            background: rgba(255, 255, 255, 0.1); /* Semi-transparent card like booking form */
+            padding: 25px;
+            border-radius: 15px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .package-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 25px rgba(0,0,0,0.3);
+        }
+        
+        .package-card img.package-image { /* For package images if you add them */
+            width: 100%;
+            height: 200px;
+            object-fit: cover;
+            border-radius: 10px;
+            margin-bottom: 15px;
+        }
+
+        .package-card h3 { /* Package Title */
+            color: #FFD700; /* Gold title */
+            font-size: 1.6em;
+            margin-bottom: 10px;
+        }
+
+        .package-card .duration {
+            font-style: italic;
+            color: #e0e0e0;
+            margin-bottom: 8px;
+            font-size: 0.9em;
+        }
+        
+        .package-card .features {
+            color: #f0f0f0;
+            margin-bottom: 15px;
+            font-size: 1em;
+            flex-grow: 1; /* Makes description take available space */
+        }
+
+        .package-card .price {
+            font-weight: bold;
+            color: #FFD700; /* Gold price */
+            font-size: 1.4em;
+            margin-bottom: 20px;
+            text-align: right;
+        }
+
+        .package-card .book-btn { /* Button style from booking.jsp */
+            display: block; /* Make it a block to take full width of its own line */
+            width: auto; /* Auto width based on padding */
+            align-self: flex-start; /* Align to the start of the card (left) */
+            padding: 10px 25px;
+            background: #FFD700;
+            color: #002853;
+            border: none;
+            border-radius: 8px;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+            text-align: center;
+            transition: background-color 0.3s, color 0.3s;
+        }
+
+        .package-card .book-btn:hover {
+            background: #FFA500;
+            color: white;
+        }
+
+        .footer {
+            background: rgba(0, 40, 83, 0.95); /* Consistent footer */
+            color: white;
+            text-align: center;
+            padding: 25px 20px;
+            margin-top: 40px;
+        }
+        
+        /* Responsive adjustments */
+        @media screen and (max-width: 768px) {
+            .packages-container { width: 95%; }
+            .page-hero { font-size: 1.8em; padding: 40px 5%;}
+            .navbar { flex-direction: column; padding: 15px 5%;} /* From booking.jsp for consistency */
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+        }
+    </style>
+</head>
+<body>
+    <jsp:include page="_navbar.jsp" />
+
+    <div class="page-hero">
+        Discover Our Curated Travel Packages
+    </div>
+
+    <div class="packages-container">
+        <h2>Unforgettable Journeys Await</h2>
+        
+        <%-- This part will display packages. 
+             If using dynamic data from ViewPackagesServlet: --%>
+        <c:choose>
+            <c:when test="${not empty packageList}">
+                <div class="packages-grid">
+                    <c:forEach var="pkg" items="${packageList}">
+                        <div class="package-card">
+                            <%-- Example: Add image if pkg.imageUrl exists --%>
+                            <%-- <img class="package-image" src="${pageContext.request.contextPath}/images/packages/${pkg.imageUrl}" alt="<c:out value="${pkg.name}"/>"> --%>
+                            <h3><c:out value="${pkg.name}"/></h3>
+                            <p class="duration"><c:out value="${pkg.duration}"/></p>
+                            <p class="features"><c:out value="${pkg.features}"/></p>
+                            <p class="price">
+                                <fmt:formatNumber value="${pkg.price}" type="currency" currencySymbol="$" minFractionDigits="0" maxFractionDigits="0"/>
+                            </p>
+                            <a href="${pageContext.request.contextPath}/booking.jsp?packageId=${pkg.id}&packageName=${pkg.name}" class="book-btn">Book This Package</a>
+                        </div>
+                    </c:forEach>
+                </div>
+            </c:when>
+            <c:otherwise>
+                 <%-- Fallback to static content if packageList is empty or not using dynamic data yet --%>
+                <div class="packages-grid">
+                    <div class="package-card">
+                        <%-- You can add an image here if you have one --%>
+                        <%-- <img class="package-image" src="${pageContext.request.contextPath}/images/packages/paris.jpg" alt="Paris Getaway"> --%>
+                        <h3>Paris Getaway</h3>
+                        <p class="duration">5 Nights</p>
+                        <p class="features">Experience the romance of Paris. Includes round-trip flights, 4-star hotel accommodation, daily breakfast, and a guided city tour including the Eiffel Tower and Louvre Museum.</p>
+                        <p class="price">$1200</p>
+                        <a href="${pageContext.request.contextPath}/booking.jsp?packageName=Paris Getaway" class="book-btn">Book This Package</a>
+                    </div>
+
+                    <div class="package-card">
+                        <%-- <img class="package-image" src="${pageContext.request.contextPath}/images/packages/maldives.jpg" alt="Maldives Paradise"> --%>
+                        <h3>Maldives Paradise</h3>
+                        <p class="duration">7 Nights</p>
+                        <p class="features">Relax in an overwater bungalow in the stunning Maldives. Package includes flights, luxury resort stay, all-inclusive meals, and scuba diving excursions.</p>
+                        <p class="price">$2500</p>
+                        <a href="${pageContext.request.contextPath}/booking.jsp?packageName=Maldives Paradise" class="book-btn">Book This Package</a>
+                    </div>
+
+                    <div class="package-card">
+                        <%-- <img class="package-image" src="${pageContext.request.contextPath}/images/packages/thailand.jpg" alt="Adventure in Thailand"> --%>
+                        <h3>Adventure in Thailand</h3>
+                        <p class="duration">6 Nights</p>
+                        <p class="features">Explore the vibrant culture and natural beauty of Thailand. Includes flights, hotel stays in Bangkok & Chiang Mai, jungle safari, and an island tour.</p>
+                        <p class="price">$1800</p>
+                        <a href="${pageContext.request.contextPath}/booking.jsp?packageName=Adventure in Thailand" class="book-btn">Book This Package</a>
+                    </div>
+                </div>
+                 <%-- <p style="text-align:center; margin-top: 20px; color: #e0e0e0;">No dynamic packages found. Showing static examples.</p> --%>
+            </c:otherwise>
+        </c:choose>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+profile.jsp
+------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>My Profile - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Poppins', sans-serif; }
+        body {
+            background: linear-gradient(to right, #002853, #008891);
+            color: white;
+            padding-top: 80px; /* Account for fixed navbar */
+            line-height: 1.6;
+        }
+
+        .navbar-wrapper { /* Wrapper to help manage fixed navbar spacing */
+            width: 100%;
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 1000; /* Ensure navbar is on top */
+        }
+        /* Navbar styles (should be consistent with _navbar.jsp) */
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration:none; }
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 8px; font-size: 0.9em; display: inline-flex; align-items: center; }
+        .navbar div span img { width: 30px; height: 30px; border-radius: 50%; margin-right: 8px; border: 1px solid #FFD700;}
+
+
+        .profile-page-container {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start; /* Align items to the top */
+            padding: 40px 20px;
+        }
+
+        .profile-container {
+            width: 90%;
+            max-width: 600px; /* Adjusted for better focus */
+            background: rgba(255, 255, 255, 0.08);
+            padding: 30px 35px;
+            border-radius: 15px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+            text-align: center;
+        }
+        .profile-container h2 {
+            color: #FFD700;
+            margin-bottom: 25px;
+            font-size: 2em;
+        }
+        .profile-picture-display {
+            width: 150px;
+            height: 150px;
+            border-radius: 50%; /* Circular image */
+            object-fit: cover; /* Ensures image covers the area well */
+            margin: 0 auto 20px auto;
+            border: 4px solid #FFD700; /* Prominent border */
+            background-color: rgba(255,255,255,0.1); /* Fallback background */
+            display: block;
+        }
+        .profile-info {
+            text-align: left;
+            margin-bottom: 30px;
+        }
+        .profile-info p {
+            margin-bottom: 12px;
+            font-size: 1.1em;
+            color: #e0e0e0;
+        }
+        .profile-info strong {
+            color: #FFD700;
+            min-width: 100px; /* For alignment */
+            display: inline-block;
+        }
+        
+        .upload-form-container {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid rgba(255,255,255,0.2);
+        }
+        .upload-form-container h3 {
+            color: #FFD700;
+            margin-bottom: 15px;
+            font-size: 1.5em;
+        }
+        .upload-form input[type="file"] {
+            display: block;
+            width: calc(100% - 24px); /* Adjust width for padding */
+            margin: 0 auto 20px auto;
+            padding: 10px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 8px;
+            border: 1px dashed #FFD700;
+            color: white;
+            cursor: pointer;
+            text-align: center;
+        }
+        .upload-form input[type="file"]::file-selector-button {
+            background-color: #FFD700;
+            color: #002853;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: 600;
+            margin-right: 10px;
+        }
+        .upload-form button[type="submit"] {
+            width: auto; /* Fit content */
+            padding: 12px 35px;
+            background: #FFD700;
+            color: #002853;
+            border: none;
+            border-radius: 10px;
+            font-size: 1em;
+            cursor: pointer;
+            transition: 0.3s;
+            font-weight: 600;
+        }
+        .upload-form button[type="submit"]:hover {
+            background: #FFA500;
+            color: white;
+        }
+
+        .login-prompt { text-align: center; padding: 50px;}
+        .login-prompt p { font-size: 1.2em; margin-bottom: 20px;}
+        .login-prompt a { color: #FFD700; text-decoration: none; font-weight: bold; padding: 10px 20px; background-color: rgba(255,215,0,0.2); border-radius: 5px; }
+        .login-prompt a:hover { background-color: rgba(255,215,0,0.4); }
+
+
+        .footer {
+            background: rgba(0, 40, 83, 0.95);
+            color: white;
+            text-align: center;
+            padding: 25px 20px;
+            margin-top: 50px;
+        }
+
+        @media screen and (max-width: 768px) {
+            body { padding-top: 120px; } /* Adjust more for stacked navbar */
+            .profile-container { width: 95%; padding: 25px 20px; margin-top: 20px;}
+            .profile-picture-display { width: 120px; height: 120px; }
+            .navbar { flex-direction: column; padding: 15px 5%;}
+            .navbar h1 { margin-bottom: 10px; }
+            .navbar div { display: flex; flex-wrap: wrap; justify-content: center; }
+            .navbar div a { margin: 5px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="navbar-wrapper">
+        <jsp:include page="_navbar.jsp" />
+    </div>
+
+    <div class="profile-page-container">
+        <c:choose>
+            <c:when test="${not empty sessionScope.loggedInUser}">
+                <div class="profile-container">
+                    <h2>My Profile</h2>
+                    
+                    <%-- Determine image path, with a default fallback --%>
+                    <c:set var="defaultAvatar" value="${pageContext.request.contextPath}/images/default_avatar.png" />
+                    <c:set var="profilePicPath">
+                        <c:choose>
+                            <c:when test="${not empty sessionScope.loggedInUser.profilePictureFilename}">
+                                ${pageContext.request.contextPath}/profile_pics/${sessionScope.loggedInUser.profilePictureFilename}
+                            </c:when>
+                            <c:otherwise>
+                                ${defaultAvatar}
+                            </c:otherwise>
+                        </c:choose>
+                    </c:set>
+
+                    <img src="${profilePicPath}" 
+                         alt="Profile Picture of <c:out value="${sessionScope.loggedInUser.tfullname}"/>" 
+                         class="profile-picture-display"
+                         onerror="this.onerror=null; this.src='${defaultAvatar}';"> <%-- Fallback if image fails to load --%>
+                    
+                    <div class="profile-info">
+                        <p><strong>Full Name:</strong> <c:out value="${sessionScope.loggedInUser.tfullname}"/></p>
+                        <p><strong>Username:</strong> <c:out value="${sessionScope.loggedInUser.tusername}"/></p>
+                        <p><strong>Email:</strong> <c:out value="${sessionScope.loggedInUser.temail}"/></p>
+                    </div>
+
+                    <div class="upload-form-container">
+                        <h3>Update Profile Picture</h3>
+                        <form class="upload-form" action="${pageContext.request.contextPath}/ProfileUploadServlet" method="post" enctype="multipart/form-data">
+                            <input type="file" name="profilePicFile" accept="image/png, image/jpeg, image/gif" required>
+                            <button type="submit">Upload New Picture</button>
+                        </form>
+                    </div>
+                </div>
+            </c:when>
+            <c:otherwise>
+                <div class="login-prompt">
+                    <p>You must be logged in to view your profile.</p>
+                    <p><a href="${pageContext.request.contextPath}/login.jsp">Login Here</a></p>
+                </div>
+            </c:otherwise>
+        </c:choose>
+    </div>
+
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+registration.jsp
+------------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Register - Travel Management</title>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Poppins', sans-serif; margin: 0; padding: 0; background: linear-gradient(to right, #002853, #008891); /* Consistent theme */ text-align: center; display: flex; flex-direction: column; min-height: 100vh; justify-content: center; align-items: center;}
+        .container { width: 90%; max-width: 450px; margin: 20px auto; background: rgba(255, 255, 255, 0.1); padding: 30px; border-radius: 15px; box-shadow: 0px 4px 20px rgba(0,0,0,0.2); color:white;}
+        h2 { color: #FFD700; font-size: 2.2em; margin-bottom: 25px; }
+        input[type="text"], input[type="email"], input[type="password"] { width: 100%; padding: 12px; margin: 10px 0; border: none; border-radius: 8px; background: rgba(255, 255, 255, 0.2); color: white; box-sizing: border-box; font-size: 1em;}
+        input::placeholder { color: #ddd; }
+        .btn { background: #FFD700; color: #002853; padding: 14px; border: none; cursor: pointer; font-size: 1.1em; border-radius: 10px; transition: 0.3s; width: 100%; font-weight: 600; margin-top: 10px;}
+        .btn:hover { background: #FFA500; color: white;}
+        .login-link { margin-top: 20px; display: block; color: white; font-size: 0.9em;}
+        .login-link a { color: #FFD700; text-decoration: none; font-weight: bold;}
+        .login-link a:hover { text-decoration: underline;}
+
+        /* Navbar inclusion at top of body */
+        .navbar-wrapper { width: 100%; position: absolute; top: 0; left: 0; z-index: 10; }
+        .navbar { display: flex; justify-content: space-between; align-items: center; background: rgba(0, 40, 83, 0.9); padding: 15px 10%; box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3); }
+        .navbar h1 a { color: #FFD700; font-size: 24px; text-decoration: none;}
+        .navbar div a { color: white; text-decoration: none; padding: 10px 15px; border-radius: 5px; transition: background-color 0.3s, color 0.3s; margin-left: 10px; }
+        .navbar div a:hover { background: rgba(255, 215, 0, 0.3); color: #FFD700; }
+        .navbar div span { color: #E0E0E0; margin-right: 15px; font-size: 0.9em; }
+        
+        /* Adjust main content position due to fixed/absolute navbar */
+        body { padding-top: 80px; /* Adjust based on navbar height */ }
+
+    </style>
+</head>
+<body>
+    <div class="navbar-wrapper">
+        <jsp:include page="_navbar.jsp" />
+    </div>
+
+    <div class="container">
+        <h2>Create Your Account</h2>
+        <form action="${pageContext.request.contextPath}/RegistrationServlet" method="post" onsubmit="return validateForm();">
+            <input type="text" placeholder="Full Name" name="fullname" required>
+            <input type="email" placeholder="Email Address" name="email" required>
+            <input type="text" placeholder="Username" name="username" required>
+            <input type="password" placeholder="Password" name="password" id="password" required>
+            <input type="password" placeholder="Confirm Password" name="confirm_password" id="confirm_password" required>
+            <button type="submit" class="btn">Register</button>
+        </form>
+        <p class="login-link">Already have an account? <a href="${pageContext.request.contextPath}/login.jsp">Login here</a></p>
+    </div>
+
+    <script>
+        function validateForm() {
+            var password = document.getElementById("password").value;
+            var confirmPassword = document.getElementById("confirm_password").value;
+            if (password.length < 6) { // Basic password length check
+                alert("Password must be at least 6 characters long.");
+                return false;
+            }
+            if (password !== confirmPassword) {
+                alert("Passwords do not match!");
+                return false;
+            }
+            return true;
+        }
+    </script>
+</body>
+</html>
+
+
+services.jsp
+--------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8" pageEncoding="UTF-8"%>
+<%@ taglib uri="http://java.sun.com/jsp/jstl/core" prefix="c" %>
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Our Services - TravelReady</title>
+    
+    <%-- THIS IS THE CRITICAL LINE THAT FIXES THE PROBLEM --%>
+    <link rel="stylesheet" href="${pageContext.request.contextPath}/css/style.css">
+    
+    <%-- 
+      All the page-specific styles from my previous answer are still needed,
+      but now they will correctly build ON TOP of the main stylesheet.
+    --%>
+    <style>
+        .services-intro {
+            text-align: center;
+            max-width: 800px;
+            margin: 0 auto 3rem;
+        }
+        .services-intro h2 {
+            font-size: 2.2em;
+            color: var(--accent-color);
+            margin-bottom: 1rem;
+        }
+        .services-intro p {
+            font-size: 1.1em;
+            color: var(--text-muted, #bdc3c7);
+        }
+        
+        .services-grid-enhanced {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+        }
+
+        .service-card-enhanced {
+            background: rgba(0, 0, 0, 0.2);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            padding: 2.5rem 2rem;
+            text-align: center;
+            transition: all 0.3s ease;
+            color: var(--text-light);
+            text-decoration: none;
+        }
+
+        .service-card-enhanced:hover {
+            transform: translateY(-10px);
+            background: rgba(0, 0, 0, 0.3);
+            border-color: var(--accent-color);
+        }
+
+        .service-card-enhanced .icon {
+            font-size: 3.5em;
+            line-height: 1;
+            margin-bottom: 1rem;
+            color: var(--accent-color);
+        }
+
+        .service-card-enhanced h3 {
+            font-size: 1.5em;
+            color: #fff;
+            margin-bottom: 0.75rem;
+        }
+
+        .service-card-enhanced p {
+            color: var(--text-muted, #bdc3c7);
+        }
+    </style>
+</head>
+<body>
+
+    <jsp:include page="_navbar.jsp" />
+
+    <header class="page-header">
+        <h1>Our Premier Services</h1>
+    </header>
+
+    <main class="container">
+        <div class="services-intro">
+            <h2>Everything You Need For The Perfect Trip</h2>
+            <p>We handle every detail of your journey, ensuring a seamless and unforgettable travel experience from planning to homecoming.</p>
+        </div>
+        
+        <div class="services-grid-enhanced">
+            <a href="${pageContext.request.contextPath}/view-packages" class="service-card-enhanced">
+                <div class="icon">✈️</div>
+                <h3>Flight Bookings</h3>
+                <p>Access the best deals on flights worldwide with our expert booking service.</p>
+            </a>
+            <a href="${pageContext.request.contextPath}/view-packages" class="service-card-enhanced">
+                <div class="icon">🏨</div>
+                <h3>Hotel Reservations</h3>
+                <p>From luxury resorts to boutique hotels, we find the perfect stay for your budget.</p>
+            </a>
+            <a href="${pageContext.request.contextPath}/view-packages" class="service-card-enhanced">
+                <div class="icon">🏞️</div>
+                <h3>Curated Packages</h3>
+                <p>Choose from our expertly designed travel packages for a hassle-free vacation.</p>
+            </a>
+            <a href="${pageContext.request.contextPath}/booking.jsp?destination=Custom Itinerary" class="service-card-enhanced">
+                <div class="icon">🗺️</div>
+                <h3>Custom Itineraries</h3>
+                <p>Let us build a personalized travel plan tailored to your unique interests and style.</p>
+            </a>
+            <a href="${pageContext.request.contextPath}/contact.jsp" class="service-card-enhanced">
+                <div class="icon">🚗</div>
+                <h3>Travel Insurance</h3>
+                <p>Travel with peace of mind knowing you're protected against the unexpected.</p>
+            </a>
+            <a href="${pageContext.request.contextPath}/contact.jsp" class="service-card-enhanced">
+                <div class="icon">🛂</div>
+                <h3>Visa Assistance</h3>
+                <p>We guide you through the complexities of visa applications for any destination.</p>
+            </a>
+        </div>
+    </main>
+    
+    <div class="footer">
+        <p>© ${java.time.Year.now()} Travel Management System | All Rights Reserved</p>
+    </div>
+
+</body>
+</html>
+
+
+testimonials.jsp
+-------------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8"
+    pageEncoding="UTF-8"%>
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Insert title here</title>
+<style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background: linear-gradient(to right, #4facfe, #00f2fe);
+            text-align: center;
+        }
+
+        .navbar {
+            background: #333;
+            padding: 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.3);
+        }
+
+        .navbar h1 {
+            color: white;
+            margin: 0;
+        }
+
+        .navbar a {
+            color: white;
+            text-decoration: none;
+            padding: 10px 20px;
+            background: #04AA6D;
+            border-radius: 5px;
+            transition: 0.3s;
+            margin: 5px;
+        }
+
+        .navbar a:hover {
+            background: #038d5a;
+        }
+
+        .container {
+            width: 80%;
+            margin: 50px auto;
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0px 4px 8px rgba(0,0,0,0.3);
+        }
+
+        h2 {
+            color: #333;
+            font-size: 2.5em;
+            margin-bottom: 20px;
+        }
+
+        .testimonial {
+            background: #f9f9f9;
+            padding: 20px;
+            margin: 20px;
+            border-radius: 10px;
+            box-shadow: 0px 4px 8px rgba(0,0,0,0.3);
+        }
+
+        .footer {
+            background: #333;
+            color: white;
+            padding: 20px;
+            margin-top: 20px;
+        }
+
+        @media screen and (max-width: 768px) {
+            .container {
+                width: 90%;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="navbar">
+        <h1>Travel Management</h1>
+        
+    </div>
+
+    <div class="container">
+        <h2>What Our Customers Say</h2>
+        <div class="testimonial">
+            <p>"The trip to Paris was absolutely amazing! Everything was well planned, and the hotel was great. Highly recommended!"</p>
+            <p><b>- Sarah J.</b></p>
+        </div>
+        <div class="testimonial">
+            <p>"I booked a trip to the Maldives, and it was the best vacation of my life. Thank you for the great service!"</p>
+            <p><b>- Mark W.</b></p>
+        </div>
+        <div class="testimonial">
+            <p>"The travel agency took care of everything, from flights to accommodations. Hassle-free experience!"</p>
+            <p><b>- Emily R.</b></p>
+        </div>
+    </div>
+
+    <div class="footer">
+        <p>© 2025 Travel Management System | All Rights Reserved</p>
+    </div>
+</body>
+</html>
+
+
+welcome.jsp
+---------------
+
+<%@ page language="java" contentType="text/html; charset=UTF-8"
+    pageEncoding="UTF-8"%>
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Insert title here</title>
+<style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Poppins', sans-serif;
+        }
+
+        body {
+            background: linear-gradient(to right, #002853, #008891);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            text-align: center;
+            color: white;
+        }
+
+        .welcome-container {
+            background: rgba(0, 0, 0, 0.6);
+            padding: 40px;
+            border-radius: 15px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.6);
+            max-width: 600px;
+            width: 90%;
+            text-align: center;
+        }
+
+        h1 {
+            font-size: 3em;
+            margin-bottom: 20px;
+            color: #FFD700;
+        }
+
+        p {
+            font-size: 1.2em;
+            margin-bottom: 30px;
+        }
+
+        .btn {
+            display: inline-block;
+            margin: 10px;
+            padding: 12px 30px;
+            background: #FFD700;
+            color: #002853;
+            border: none;
+            border-radius: 10px;
+            text-decoration: none;
+            font-size: 18px;
+            transition: 0.3s;
+        }
+
+        .btn:hover {
+            background: #FFA500;
+            color: white;
+            transform: scale(1.05);
+        }
+
+        @media screen and (max-width: 768px) {
+            h1 {
+                font-size: 2.2em;
+            }
+
+            p {
+                font-size: 1em;
+            }
+
+            .btn {
+                padding: 10px 20px;
+                font-size: 16px;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="welcome-container">
+    <h1>Welcome to Travel Management System</h1>
+    <p>Your journey to explore the world starts here!</p>
+    
+    <a href="login.html" class="btn">Login</a>
+    <a href="registration.jsp" class="btn">Register</a>
+</div>
+</body>
+</html>
+
+
+/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+>>:\Webapp1\Webapp1\src\main\webapp\WEB-INF
+
+web.xml
+----------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee 
+                             http://xmlns.jcp.org/xml/ns/javaee/web-app_4_0.xsd"
+         version="4.0">
+  <display-name>TravelWebApp</display-name>
+  
+  <welcome-file-list>
+    <welcome-file>index.jsp</welcome-file>
+    <welcome-file>welcome.jsp</welcome-file> 
+  </welcome-file-list>
+  
+</web-app>
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+>>:\Webapp1\Webapp1
+
+.classpath
+------------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<classpath>
+	<classpathentry kind="src" output="target/classes" path="src/main/java">
+		<attributes>
+			<attribute name="optional" value="true"/>
+			<attribute name="maven.pomderived" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry excluding="**" kind="src" output="target/classes" path="src/main/resources">
+		<attributes>
+			<attribute name="maven.pomderived" value="true"/>
+			<attribute name="optional" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" output="target/test-classes" path="src/test/java">
+		<attributes>
+			<attribute name="optional" value="true"/>
+			<attribute name="maven.pomderived" value="true"/>
+			<attribute name="test" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry excluding="**" kind="src" output="target/test-classes" path="src/test/resources">
+		<attributes>
+			<attribute name="maven.pomderived" value="true"/>
+			<attribute name="test" value="true"/>
+			<attribute name="optional" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER/org.eclipse.jdt.internal.debug.ui.launcher.StandardVMType/JavaSE-17">
+		<attributes>
+			<attribute name="maven.pomderived" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="con" path="org.eclipse.m2e.MAVEN2_CLASSPATH_CONTAINER">
+		<attributes>
+			<attribute name="maven.pomderived" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" path="target/generated-sources/annotations">
+		<attributes>
+			<attribute name="optional" value="true"/>
+			<attribute name="maven.pomderived" value="true"/>
+			<attribute name="ignore_optional_problems" value="true"/>
+			<attribute name="m2e-apt" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="src" output="target/test-classes" path="target/generated-test-sources/test-annotations">
+		<attributes>
+			<attribute name="optional" value="true"/>
+			<attribute name="maven.pomderived" value="true"/>
+			<attribute name="ignore_optional_problems" value="true"/>
+			<attribute name="m2e-apt" value="true"/>
+			<attribute name="test" value="true"/>
+		</attributes>
+	</classpathentry>
+	<classpathentry kind="output" path="target/classes"/>
+</classpath>
+
+
+.project
+---------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<projectDescription>
+	<name>TravelWebApp</name>
+	<comment></comment>
+	<projects>
+	</projects>
+	<buildSpec>
+		<buildCommand>
+			<name>org.eclipse.jdt.core.javabuilder</name>
+			<arguments>
+			</arguments>
+		</buildCommand>
+		<buildCommand>
+			<name>org.eclipse.wst.common.project.facet.core.builder</name>
+			<arguments>
+			</arguments>
+		</buildCommand>
+		<buildCommand>
+			<name>org.eclipse.wst.validation.validationbuilder</name>
+			<arguments>
+			</arguments>
+		</buildCommand>
+		<buildCommand>
+			<name>org.eclipse.m2e.core.maven2Builder</name>
+			<arguments>
+			</arguments>
+		</buildCommand>
+	</buildSpec>
+	<natures>
+		<nature>org.eclipse.jem.workbench.JavaEMFNature</nature>
+		<nature>org.eclipse.wst.common.modulecore.ModuleCoreNature</nature>
+		<nature>org.eclipse.jdt.core.javanature</nature>
+		<nature>org.eclipse.m2e.core.maven2Nature</nature>
+		<nature>org.eclipse.wst.common.project.facet.core.nature</nature>
+		<nature>org.eclipse.wst.jsdt.core.jsNature</nature>
+	</natures>
+	<filteredResources>
+		<filter>
+			<id>1763233393857</id>
+			<name></name>
+			<type>30</type>
+			<matcher>
+				<id>org.eclipse.core.resources.regexFilterMatcher</id>
+				<arguments>node_modules|\.git|__CREATED_BY_JAVA_LANGUAGE_SERVER__</arguments>
+			</matcher>
+		</filter>
+	</filteredResources>
+</projectDescription>
+
+
+pom.xml
+----------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.travelapp</groupId>
+  <artifactId>TravelWebApp</artifactId>
+  <version>1.0.0</version>
+  <packaging>war</packaging>
+
+  <name>TravelWebApp Maven Webapp</name>
+  <url>http://www.example.com</url>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- FIX: Set the source and target to a modern, compatible JDK version (e.g., 17) -->
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>junit</groupId>
+      <artifactId>junit</artifactId>
+      <version>4.13.2</version>
+      <scope>test</scope>
+    </dependency>
+    
+    <!-- Servlet API (Required for Tomcat 9) -->
+    <dependency>
+        <groupId>javax.servlet</groupId>
+        <artifactId>javax.servlet-api</artifactId>
+        <version>4.0.1</version>
+        <scope>provided</scope>
+    </dependency>
+    
+    <!-- JSP API (Required for JSPs) -->
+    <dependency>
+        <groupId>javax.servlet.jsp</groupId>
+        <artifactId>javax.servlet.jsp-api</artifactId>
+        <version>2.3.3</version>
+        <scope>provided</scope>
+    </dependency>
+    
+    <!-- JSTL for JSP view logic (Core and Formatting) -->
+    <dependency>
+        <groupId>javax.servlet</groupId>
+        <artifactId>jstl</artifactId>
+        <version>1.2</version>
+    </dependency>
+    
+    <!-- MySQL Connector -->
+    <dependency>
+        <groupId>mysql</groupId>
+        <artifactId>mysql-connector-java</artifactId>
+        <version>8.0.28</version>
+    </dependency>
+
+    <!--
+    ============================================================
+    ===      SECURITY FIX: Added for Secure Password Hashing (BCrypt)      ===
+    ============================================================
+    -->
+    <dependency>
+        <groupId>org.mindrot</groupId>
+        <artifactId>jbcrypt</artifactId>
+        <version>0.4</version>
+    </dependency>
+
+    <!-- Commons File Upload and IO for ProfileUploadServlet -->
+    <dependency>
+        <groupId>commons-fileupload</groupId>
+        <artifactId>commons-fileupload</artifactId>
+        <version>1.5</version>
+    </dependency>
+    <dependency>
+        <groupId>commons-io</groupId>
+        <artifactId>commons-io</artifactId>
+        <version>2.11.0</version>
+    </dependency>
+    
+  </dependencies>
+
+  <build>
+    <finalName>TravelWebApp</finalName>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <artifactId>maven-clean-plugin</artifactId>
+          <version>3.2.0</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.3.1</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.11.0</version>
+          <configuration>
+            <source>${maven.compiler.source}</source>
+            <target>${maven.compiler.target}</target>
+          </configuration>
+        </plugin>
+        <plugin>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>3.1.0</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-war-plugin</artifactId>
+          <version>3.4.0</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>3.1.1</version>
+        </plugin>
+        <plugin>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>3.1.1</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+  </build>
+</project>
+
+
+.gitignore
+-----------
+
+# --- Maven ---
+/target/
+
+# --- IDE Files ---
+# Eclipse
+.project
+.classpath
+.settings/
+
+# IntelliJ
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# --- Log Files ---
+*.log
+
+# --- Other ---
+# Compiled output
+*.class
